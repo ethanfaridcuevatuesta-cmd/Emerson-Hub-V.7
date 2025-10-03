@@ -1,0 +1,302 @@
+-- Emerson Hub mejorado (minimizar a icono, arrastrable, mensajes, manejo de respawn, protección defensiva)
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UIS = game:GetService("UserInputService")
+local player = Players.LocalPlayer
+
+local function waitForChar()
+    local ch = player.Character or player.CharacterAdded:Wait()
+    local hum = ch:FindFirstChildOfClass("Humanoid") or ch:WaitForChild("Humanoid", 5)
+    local hrp = ch:FindFirstChild("HumanoidRootPart") or ch:WaitForChild("HumanoidRootPart", 5)
+    return ch, hum, hrp
+end
+
+local character, humanoid, rootPart = waitForChar()
+
+-- Estado y parámetros
+local savedPos = nil
+local multiJumpEnabled = false
+local jumps = 0
+local maxJumps = 3
+local speedBoostEnabled = false
+local baseWalkSpeed = humanoid and humanoid.WalkSpeed or 16
+
+local failCounters = {
+    tp = 0,
+    speed = 0,
+}
+
+-- GUI (PlayerGui, para ser estándar)
+local gui = Instance.new("ScreenGui")
+gui.Name = "EmersonHub_GUI"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local main = Instance.new("Frame", gui)
+main.Size = UDim2.new(0, 320, 0, 260)
+main.Position = UDim2.new(0.35, 0, 0.25, 0)
+main.BackgroundColor3 = Color3.fromRGB(28,28,28)
+main.BorderSizePixel = 0
+local mainCorner = Instance.new("UICorner", main)
+mainCorner.CornerRadius = UDim.new(0, 10)
+
+local title = Instance.new("TextButton", main)
+title.Size = UDim2.new(1, 0, 0, 44)
+title.Position = UDim2.new(0, 0, 0, 0)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.TextScaled = true
+title.Text = "⚙️ Emerson Hub — v1.0"
+title.TextColor3 = Color3.new(1,1,1)
+
+-- Icono de diente minimizado (aparece cuando minimizas)
+local icon = Instance.new("ImageButton", gui)
+icon.Size = UDim2.new(0, 48, 0, 48)
+icon.Position = main.Position + UDim2.new(0, main.Size.X.Offset - 48, 0, -8)
+icon.AnchorPoint = Vector2.new(0,0)
+icon.BackgroundTransparency = 0
+icon.BackgroundColor3 = Color3.fromRGB(30,30,30)
+icon.Image = "rbxassetid://6031068426"
+local iconCorner = Instance.new("UICorner", icon)
+iconCorner.CornerRadius = UDim.new(0, 10)
+icon.Visible = false
+icon.ZIndex = 50
+
+-- Mensajes flotantes
+local function ShowMessage(text, lifetime)
+    lifetime = lifetime or 2.2
+    local msg = Instance.new("Frame", gui)
+    msg.Size = UDim2.new(0, 300, 0, 44)
+    msg.Position = UDim2.new(0.5, -150, 0.82, 0)
+    msg.BackgroundColor3 = Color3.fromRGB(0,0,0)
+    msg.BackgroundTransparency = 0.35
+    msg.BorderSizePixel = 0
+    msg.ZIndex = 100
+    local corner = Instance.new("UICorner", msg)
+    corner.CornerRadius = UDim.new(0,8)
+    local lbl = Instance.new("TextLabel", msg)
+    lbl.Size = UDim2.new(1, -12, 1, 0)
+    lbl.Position = UDim2.new(0,6,0,0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.TextScaled = true
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextColor3 = Color3.new(1,1,1)
+    task.delay(lifetime, function()
+        if msg and msg.Parent then
+            msg:Destroy()
+        end
+    end)
+end
+
+-- Minimizar / restaurar a icono
+local minimized = false
+local savedMainPos = main.Position
+local savedIconPos = icon.Position
+
+local function minimizeToIcon()
+    if minimized then return end
+    savedMainPos = main.Position
+    icon.Position = main.Position + UDim2.new(0, main.Size.X.Offset - 48, 0, -8)
+    main.Visible = false
+    icon.Visible = true
+    minimized = true
+end
+
+local function restoreFromIcon()
+    if not minimized then return end
+    main.Position = savedMainPos
+    main.Visible = true
+    icon.Visible = false
+    minimized = false
+end
+
+title.MouseButton1Click:Connect(function()
+    if minimized then restoreFromIcon() else minimizeToIcon() end
+end)
+
+icon.MouseButton1Click:Connect(function()
+    restoreFromIcon()
+end)
+
+-- Dragging (tanto para title como para icon)
+local dragging, dragStart, startPos
+local function startDrag(input)
+    dragging = true
+    dragStart = input.Position
+    startPos = main.Position
+end
+local function updateDrag(input)
+    if not dragging then return end
+    local delta = input.Position - dragStart
+    main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X,
+                              startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+end
+local function endDrag()
+    dragging = false
+end
+
+title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        startDrag(input)
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then endDrag() end
+        end)
+    end
+end)
+UIS.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        updateDrag(input)
+    end
+end)
+
+-- Permitir también mover el icono (cuando está visible)
+local iconDragging, iconStart, iconPos
+icon.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        iconDragging = true
+        iconStart = input.Position
+        iconPos = icon.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then iconDragging = false end
+        end)
+    end
+end)
+UIS.InputChanged:Connect(function(input)
+    if iconDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local d = input.Position - iconStart
+        icon.Position = UDim2.new(iconPos.X.Scale, iconPos.X.Offset + d.X, iconPos.Y.Scale, iconPos.Y.Offset + d.Y)
+    end
+end)
+
+-- Helper para crear botones
+local function CreateButton(text, y, onClick)
+    local btn = Instance.new("TextButton", main)
+    btn.Size = UDim2.new(1, -20, 0, 40)
+    btn.Position = UDim2.new(0, 10, 0, y)
+    btn.BackgroundColor3 = Color3.fromRGB(45,45,45)
+    btn.Text = text
+    btn.TextColor3 = Color3.new(1,1,1)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextScaled = true
+    local corner = Instance.new("UICorner", btn)
+    corner.CornerRadius = UDim.new(0,8)
+    btn.MouseButton1Click:Connect(onClick)
+    return btn
+end
+
+-- Botones y lógicas reales
+
+-- TP 1 (guardar)
+CreateButton("Guardar TP 1", 60, function()
+    if rootPart and rootPart.Parent then
+        savedPos = rootPart.CFrame
+        ShowMessage("📍 TP 1 guardado")
+        failCounters.tp = 0
+    else
+        ShowMessage("⚠️ No se pudo guardar TP (sin rootPart)")
+    end
+end)
+
+-- TP 2 (ir)
+CreateButton("Ir a TP 1", 110, function()
+    if not savedPos then
+        ShowMessage("⚠️ No hay TP guardado")
+        return
+    end
+    local ok, err = pcall(function() rootPart.CFrame = savedPos end)
+    if ok then
+        ShowMessage("✅ Teletransportado a TP 1")
+        failCounters.tp = 0
+    else
+        failCounters.tp = failCounters.tp + 1
+        ShowMessage("❌ No se pudo teletransportar (posible protección). Fallos: "..failCounters.tp)
+        if failCounters.tp >= 3 then
+            ShowMessage("⛔ TP desactivado temporalmente por fallos")
+            savedPos = nil
+            failCounters.tp = 0
+        end
+    end
+end)
+
+-- Multi Jump (toggle)
+CreateButton("Multi Jump", 160, function()
+    multiJumpEnabled = not multiJumpEnabled
+    jumps = 0
+    if multiJumpEnabled then ShowMessage("🟢 Multi Jump activado") else ShowMessage("🔴 Multi Jump desactivado") end
+end)
+
+-- Speed Boost (toggle, con verificación y desactivación si falla repetidamente)
+CreateButton("Speed Boost", 210, function()
+    speedBoostEnabled = not speedBoostEnabled
+    if speedBoostEnabled then
+        baseWalkSpeed = (humanoid and humanoid.WalkSpeed) or baseWalkSpeed
+        local success, err = pcall(function() humanoid.WalkSpeed = baseWalkSpeed * 3 end)
+        task.delay(0.25, function()
+            if humanoid then
+                if humanoid.WalkSpeed < baseWalkSpeed * 2.0 then
+                    failCounters.speed = failCounters.speed + 1
+                    ShowMessage("❌ Speed no aplicado (posible protección). Fallos: "..failCounters.speed)
+                    if failCounters.speed >= 3 then
+                        speedBoostEnabled = false
+                        humanoid.WalkSpeed = baseWalkSpeed
+                        ShowMessage("⛔ Speed desactivado por fallos repetidos")
+                        failCounters.speed = 0
+                    end
+                else
+                    ShowMessage("✅ Speed Boost activado")
+                    failCounters.speed = 0
+                end
+            end
+        end)
+    else
+        if humanoid then pcall(function() humanoid.WalkSpeed = baseWalkSpeed end) end
+        ShowMessage("🔴 Speed Boost desactivado")
+    end
+end)
+
+-- Jump handling (multi jump)
+UIS.JumpRequest:Connect(function()
+    if multiJumpEnabled and humanoid then
+        if humanoid.FloorMaterial == Enum.Material.Air then
+            if jumps < maxJumps then
+                humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+                jumps = jumps + 1
+            end
+        else
+            jumps = 0
+        end
+    end
+end)
+
+humanoid.StateChanged:Connect(function(_, newState)
+    if newState == Enum.HumanoidStateType.Landed then
+        jumps = 0
+    end
+end)
+
+-- Reaplicar al respawnear el personaje
+player.CharacterAdded:Connect(function(ch)
+    character = ch
+    humanoid = character:WaitForChild("Humanoid")
+    rootPart = character:WaitForChild("HumanoidRootPart")
+    baseWalkSpeed = humanoid.WalkSpeed or baseWalkSpeed
+    -- re-aplicar speed si estaba activo
+    if speedBoostEnabled then
+        task.delay(0.1, function()
+            pcall(function() humanoid.WalkSpeed = baseWalkSpeed * 3 end)
+        end)
+    end
+end)
+
+-- F1 para ocultar/mostrar rápidamente (restaura si está minimizado)
+UIS.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == Enum.KeyCode.F1 then
+        if main.Visible then
+            minimizeToIcon()
+        else
+            restoreFromIcon()
+        end
+    end
+end)
